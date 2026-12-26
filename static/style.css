@@ -10,9 +10,10 @@ body {
 }
 
 .container {
-    max-width: 1280px;
+    max-width: none;
+    width: 100%;
     margin: 0 auto;
-    padding: 24px;
+    padding: 16px;
 }
 
 header {
@@ -271,7 +272,7 @@ nav a:focus-visible, .main-nav a:focus-visible {
     background: #fff;
     border: 1px solid #e2e8f0;
     border-radius: 10px;
-    padding: 22px;
+    padding: 18px 16px;
     box-shadow: 0 8px 18px rgba(17, 24, 39, 0.04);
 }
 
@@ -1654,6 +1655,46 @@ body.is-resizing-column * {
 
 .services-table .col-ports {
     min-width: 95px;
+}
+
+.services-table .col-source {
+    min-width: 85px;
+    white-space: nowrap;
+}
+
+.services-table .col-date {
+    min-width: 130px;
+    white-space: nowrap;
+}
+
+.services-table .service-date-text {
+    font-size: 0.82rem;
+    color: #64748b;
+    font-variant-numeric: tabular-nums;
+}
+
+.badge.source-import {
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+}
+
+.badge.source-manual {
+    background: #f0fdf4;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+}
+
+.badge.source-none {
+    background: #f1f5f9;
+    color: #64748b;
+    border: 1px solid #cbd5e1;
+}
+
+.services-table tbody tr.service-row {
+    scroll-margin-top: var(--services-scroll-margin, 120px);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 48px;
 }
 
 .services-table .service-name-container {

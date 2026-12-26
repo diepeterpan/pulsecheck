@@ -45,6 +45,8 @@
           <col class="col-cg-network" data-col-id="network">
           <col class="col-cg-paused" data-col-id="paused">
           <col class="col-cg-ports" data-col-id="ports">
+          <col class="col-cg-source" data-col-id="source">
+          <col class="col-cg-date" data-col-id="date">
           <col class="col-cg-actions" data-col-id="actions">
         </colgroup>
         <thead>
@@ -64,6 +66,14 @@
             </th>
             <th class="col-ports sortable-th is-resizable" data-col-id="ports" data-sort-col="ports" aria-sort="none" tabindex="0" title="Click to sort by Ports">
               <span>Ports</span> <span class="sort-indicator" aria-hidden="true">⇅</span>
+              <span class="col-resize-handle" title="Drag to resize column (Double-click to reset)" aria-hidden="true"></span>
+            </th>
+            <th class="col-source sortable-th is-resizable" data-col-id="source" data-sort-col="source" aria-sort="none" tabindex="0" title="Click to sort by Source">
+              <span>Source</span> <span class="sort-indicator" aria-hidden="true">⇅</span>
+              <span class="col-resize-handle" title="Drag to resize column (Double-click to reset)" aria-hidden="true"></span>
+            </th>
+            <th class="col-date sortable-th is-resizable" data-col-id="date" data-sort-col="date" aria-sort="none" tabindex="0" title="Click to sort by Date">
+              <span>Date</span> <span class="sort-indicator" aria-hidden="true">⇅</span>
               <span class="col-resize-handle" title="Drag to resize column (Double-click to reset)" aria-hidden="true"></span>
             </th>
             <th class="col-actions is-resizable" data-col-id="actions">
@@ -90,6 +100,17 @@
               <th class="col-filter-cell col-ports" data-col-id="ports">
                 <input type="search" id="filter-col-ports" class="column-filter-input" data-col="ports" placeholder="Filter port..." value="{{ request.args.get('filter_ports', '') }}" autocomplete="off" aria-label="Filter ports">
               </th>
+              <th class="col-filter-cell col-source" data-col-id="source">
+                <select id="filter-col-source" class="column-filter-select" data-col="source" aria-label="Filter source">
+                  <option value="">All</option>
+                  <option value="import" {% if request.args.get('filter_source')|lower == 'import' %}selected{% endif %}>IMPORT</option>
+                  <option value="manual" {% if request.args.get('filter_source')|lower == 'manual' %}selected{% endif %}>MANUAL</option>
+                  <option value="none" {% if request.args.get('filter_source')|lower == 'none' %}selected{% endif %}>NONE</option>
+                </select>
+              </th>
+              <th class="col-filter-cell col-date" data-col-id="date">
+                <input type="search" id="filter-col-date" class="column-filter-input" data-col="date" placeholder="Filter date..." value="{{ request.args.get('filter_date', '') }}" autocomplete="off" aria-label="Filter date">
+              </th>
               <th class="col-filter-cell col-actions" data-col-id="actions">
                 <button type="button" id="reset-all-filters" class="btn-reset-filters" title="Reset all column filters" disabled>Reset</button>
               </th>
@@ -101,6 +122,8 @@
             {% set svc_icon = get_service_icon_url(service.name) %}
             {% set mfg_icon = get_manufacturer_icon_url(service.discovered_manufacturer) %}
             {% set net_search_str = ((service.discovered_ip or '') ~ ' ' ~ (service.discovered_mac or '') ~ ' ' ~ (service.discovered_manufacturer or '')) | lower %}
+            {% set ports_col_str = (service.ports | format_ports_column) if service.ports else '' %}
+            {% set source_val = (service.source or 'NONE') | upper %}
             <tr class="service-row service-row"
                 id="service-row-{{ service.id }}"
                 data-service-id="{{ service.id }}"
@@ -108,7 +131,10 @@
                 data-comment="{{ (service.comment or '') | lower }}"
                 data-network="{{ net_search_str }}"
                 data-paused="{{ 'paused' if service.paused else 'active' }}"
-                data-ports="{{ ((service.ports | format_ports_column) or 'none') | lower }}">
+                data-ports="{{ (ports_col_str or 'none') | lower }}"
+                data-source="{{ source_val | lower }}"
+                data-date="{{ (service.source_updated_at_local or '') | lower }}"
+                data-date-sort="{{ service.source_updated_at or '' }}">
               <td class="col-select"><input type="checkbox" class="service-checkbox service-checkbox" name="service_ids" value="{{ service.id }}" form="bulk-port-form" aria-label="Select {{ service.name }}"></td>
               <td class="col-service col-service">
                 <div class="service-name-container service-name-container">
@@ -233,10 +259,10 @@
               </td>
               <td class="col-paused">{% if service.paused %}<span class="badge paused">Paused</span>{% else %}<span class="badge active">Active</span>{% endif %}</td>
               <td class="col-ports col-ports">
-                {% if service.ports and (service.ports | format_ports_column) %}
+                {% if service.ports and ports_col_str %}
                   <div class="cell-truncate-wrapper cell-ports-wrapper" tabindex="0">
                     <div class="services-ports-inline truncate-text">
-                      <span class="service-ports-text" style="color: #475569;">{% if service.ports|length > 1 %}{{ (service.ports[0:1] | format_ports_column) }} ...{% else %}{{ service.ports | format_ports_column }}{% endif %}</span>
+                      <span class="service-ports-text" style="color: #475569;">{% if service.ports|length > 1 %}{{ (service.ports[0:1] | format_ports_column) }} ...{% else %}{{ ports_col_str }}{% endif %}</span>
                     </div>
                     <span class="cell-hover-box cell-hover-box-ports services-hover-box-ports" role="tooltip">
                       <span class="hover-box-label">Configured Ports ({{ service.ports|length }})</span>
@@ -266,6 +292,12 @@
                 {% else %}
                   <span class="no-ports">None detected</span>
                 {% endif %}
+              </td>
+              <td class="col-source">
+                <span class="badge source-{{ source_val | lower }}">{{ source_val }}</span>
+              </td>
+              <td class="col-date">
+                <span class="service-date-text" title="{{ service.source_updated_at_local or 'No date recorded' }}">{{ service.source_updated_at_local_short or '—' }}</span>
               </td>
               <td class="col-actions">
                 <div class="row-actions">
@@ -301,12 +333,10 @@
           document.documentElement.style.setProperty('--services-toolbar-height', toolbarH + 'px');
           document.documentElement.style.setProperty('--services-thead-top', theadTop + 'px');
           document.documentElement.style.setProperty('--services-filter-top', filterTop + 'px');
-          // Update scroll-margin-top on service rows so scrollIntoView lands correctly
+          // Update scroll-margin-top on service rows via CSS variable
           const filterRowH = 37; // approx height of filter row
           const scrollMargin = toolbarH + theadRowH + filterRowH + 4;
-          document.querySelectorAll('.service-row').forEach(function(r) {
-            r.style.scrollMarginTop = scrollMargin + 'px';
-          });
+          document.documentElement.style.setProperty('--services-scroll-margin', scrollMargin + 'px');
         }
 
         setOffsets();
@@ -327,13 +357,15 @@
       const filterNetwork = document.getElementById('filter-col-network');
       const filterPaused = document.getElementById('filter-col-paused');
       const filterPorts = document.getElementById('filter-col-ports');
+      const filterSource = document.getElementById('filter-col-source');
+      const filterDate = document.getElementById('filter-col-date');
 
-      const filterInputs = [filterService, filterNetwork, filterPaused, filterPorts].filter(Boolean);
+      const filterInputs = [filterService, filterNetwork, filterPaused, filterPorts, filterSource, filterDate].filter(Boolean);
 
       function initFilters() {
         const urlParams = new URLSearchParams(window.location.search);
         let hasUrlParam = false;
-        ['filter_service', 'filter', 'filter_network', 'filter_paused', 'filter_ports'].forEach(k => {
+        ['filter_service', 'filter', 'filter_network', 'filter_paused', 'filter_ports', 'filter_source', 'filter_date'].forEach(k => {
           if (urlParams.has(k) && urlParams.get(k).trim()) hasUrlParam = true;
         });
 
@@ -350,6 +382,12 @@
           if (filterPorts && urlParams.get('filter_ports')) {
             filterPorts.value = urlParams.get('filter_ports');
           }
+          if (filterSource && urlParams.get('filter_source')) {
+            filterSource.value = urlParams.get('filter_source').toLowerCase();
+          }
+          if (filterDate && urlParams.get('filter_date')) {
+            filterDate.value = urlParams.get('filter_date');
+          }
         } else {
           try {
             const saved = JSON.parse(sessionStorage.getItem('pulsecheck_service_filters') || 'null');
@@ -358,16 +396,22 @@
               if (filterNetwork && saved.network) filterNetwork.value = saved.network;
               if (filterPaused && saved.paused) filterPaused.value = saved.paused;
               if (filterPorts && saved.ports) filterPorts.value = saved.ports;
+              if (filterSource && saved.source) filterSource.value = saved.source;
+              if (filterDate && saved.date) filterDate.value = saved.date;
             }
           } catch (e) {}
         }
       }
+
+      let lastAppliedReturnPath = window.location.pathname;
 
       function applyColumnFilters() {
         const serviceQuery = (filterService ? filterService.value : '').trim().toLowerCase();
         const networkQuery = (filterNetwork ? filterNetwork.value : '').trim().toLowerCase();
         const pausedQuery = (filterPaused ? filterPaused.value : '').toLowerCase();
         const portsQuery = (filterPorts ? filterPorts.value : '').trim().toLowerCase();
+        const sourceQuery = (filterSource ? filterSource.value : '').trim().toLowerCase();
+        const dateQuery = (filterDate ? filterDate.value : '').trim().toLowerCase();
 
         let visibleCount = 0;
 
@@ -376,13 +420,17 @@
           const network = row.dataset.network || '';
           const paused = row.dataset.paused || '';
           const ports = row.dataset.ports || '';
+          const source = row.dataset.source || '';
+          const dateVal = row.dataset.date || '';
 
           const matchService = !serviceQuery || serviceName.includes(serviceQuery);
           const matchNetwork = !networkQuery || network.includes(networkQuery);
           const matchPaused = !pausedQuery || paused === pausedQuery;
           const matchPorts = !portsQuery || ports.includes(portsQuery);
+          const matchSource = !sourceQuery || source === sourceQuery;
+          const matchDate = !dateQuery || dateVal.includes(dateQuery);
 
-          const isVisible = matchService && matchNetwork && matchPaused && matchPorts;
+          const isVisible = matchService && matchNetwork && matchPaused && matchPorts && matchSource && matchDate;
           row.hidden = !isVisible;
           if (isVisible) visibleCount++;
         });
@@ -391,7 +439,7 @@
           countDisplay.textContent = visibleCount;
         }
 
-        const hasFilter = serviceQuery || networkQuery || pausedQuery || portsQuery;
+        const hasFilter = serviceQuery || networkQuery || pausedQuery || portsQuery || sourceQuery || dateQuery;
         if (resetButton) {
           resetButton.disabled = !hasFilter;
         }
@@ -406,6 +454,8 @@
         }
         if (pausedQuery) params.set('filter_paused', pausedQuery);
         if (portsQuery) params.set('filter_ports', (filterPorts ? filterPorts.value : '').trim());
+        if (sourceQuery) params.set('filter_source', sourceQuery);
+        if (dateQuery) params.set('filter_date', (filterDate ? filterDate.value : '').trim());
 
         const queryString = params.toString();
         const currentHash = window.location.hash || '';
@@ -418,7 +468,9 @@
               service: (filterService ? filterService.value : '').trim(),
               network: (filterNetwork ? filterNetwork.value : '').trim(),
               paused: pausedQuery,
-              ports: (filterPorts ? filterPorts.value : '').trim()
+              ports: (filterPorts ? filterPorts.value : '').trim(),
+              source: sourceQuery,
+              date: (filterDate ? filterDate.value : '').trim()
             };
             sessionStorage.setItem('pulsecheck_service_filters', JSON.stringify(filterState));
           } catch (e) {}
@@ -428,22 +480,24 @@
           } catch (e) {}
         }
 
-        // Update Edit buttons hrefs with return_to including target row anchor
-        document.querySelectorAll('.services-table tbody tr.service-row').forEach((row) => {
-          const serviceId = row.dataset.serviceId;
-          const editLink = row.querySelector('.btn-action.edit');
-          if (editLink && serviceId) {
-            const baseHref = editLink.getAttribute('data-base-href') || editLink.getAttribute('href').split('?')[0];
-            editLink.setAttribute('data-base-href', baseHref);
-            const returnTarget = newRelativePathQuery + '#service-row-' + serviceId;
-            editLink.href = `${baseHref}?return_to=${encodeURIComponent(returnTarget)}`;
-          }
-        });
-
-        // Update Delete form return_to inputs
-        document.querySelectorAll('.delete-service-return-to').forEach((input) => {
-          input.value = newRelativePathQuery;
-        });
+        // Only rewrite per-row links/inputs when the return_to path actually changes
+        if (newRelativePathQuery !== lastAppliedReturnPath) {
+          lastAppliedReturnPath = newRelativePathQuery;
+          serviceRows.forEach((row) => {
+            const serviceId = row.dataset.serviceId;
+            const editLink = row.querySelector('.btn-action.edit');
+            if (editLink && serviceId) {
+              const baseHref = editLink.getAttribute('data-base-href') || editLink.getAttribute('href').split('?')[0];
+              editLink.setAttribute('data-base-href', baseHref);
+              const returnTarget = newRelativePathQuery + '#service-row-' + serviceId;
+              editLink.href = `${baseHref}?return_to=${encodeURIComponent(returnTarget)}`;
+            }
+            const delInput = row.querySelector('.delete-service-return-to');
+            if (delInput) {
+              delInput.value = newRelativePathQuery;
+            }
+          });
+        }
 
         const bulkReturnTo = document.getElementById('bulk-return-to');
         if (bulkReturnTo) {
@@ -464,6 +518,8 @@
           if (filterNetwork) filterNetwork.value = '';
           if (filterPaused) filterPaused.value = '';
           if (filterPorts) filterPorts.value = '';
+          if (filterSource) filterSource.value = '';
+          if (filterDate) filterDate.value = '';
           try {
             sessionStorage.removeItem('pulsecheck_service_filters');
           } catch (e) {}
@@ -553,6 +609,12 @@
           } else if (currentSortCol === 'ports') {
             valA = (rowA.dataset.ports || '').trim();
             valB = (rowB.dataset.ports || '').trim();
+          } else if (currentSortCol === 'source') {
+            valA = (rowA.dataset.source || '').trim();
+            valB = (rowB.dataset.source || '').trim();
+          } else if (currentSortCol === 'date') {
+            valA = (rowA.dataset.dateSort || '').trim();
+            valB = (rowB.dataset.dateSort || '').trim();
           }
 
           let comp = 0;
@@ -590,14 +652,16 @@
         const table = document.querySelector('.services-table');
         if (!table) return;
 
-        const STORAGE_KEY = 'pulsecheck_services_column_widths';
-        const cols = ['select', 'service', 'network', 'paused', 'ports', 'actions'];
+        const STORAGE_KEY = 'pulsecheck_services_column_widths_v2';
+        const cols = ['select', 'service', 'network', 'paused', 'ports', 'source', 'date', 'actions'];
         const MIN_WIDTHS = {
           'select': 44,
           'service': 140,
           'network': 110,
           'paused': 75,
           'ports': 95,
+          'source': 85,
+          'date': 130,
           'actions': 115
         };
 

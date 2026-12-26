@@ -173,6 +173,46 @@ def format_local_time(value: str | None) -> str | None:
     return _cached_format_local_time(val_str, target_tz)
 
 
+@functools.lru_cache(maxsize=1024)
+def _cached_format_local_time_short(val_str: str, target_tz: timezone | ZoneInfo | None) -> str:
+    parsed = parse_iso_or_utc_datetime(val_str)
+    if parsed is None:
+        return val_str
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+
+    local_dt = parsed.astimezone(target_tz)
+    return local_dt.strftime("%Y-%m-%d %H:%M")
+
+
+def format_local_time_short(value: str | None) -> str | None:
+    if not value:
+        return None
+    val_str = str(value).strip()
+    target_tz = get_server_timezone()
+    return _cached_format_local_time_short(val_str, target_tz)
+
+
+_SETTINGS_CACHE_VERSION = 0
+
+
+def invalidate_settings_cache() -> None:
+    """Bump the in-memory settings cache version so cached DB settings refresh immediately."""
+    global _SETTINGS_CACHE_VERSION
+    _SETTINGS_CACHE_VERSION += 1
+
+
+def get_settings_cache_token() -> tuple:
+    """Return a lightweight cache key for DB-backed settings (DB path, version, file mtime/size)."""
+    db_path = str(get_db_path())
+    try:
+        st = os.stat(db_path)
+        return (db_path, _SETTINGS_CACHE_VERSION, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (db_path, _SETTINGS_CACHE_VERSION, 0, 0)
+
+
 class PortEntry(dict):
     """Represents a monitored port with its protocol, match string, URL path,
     request type (http vs custom), and custom hex request/response payloads.
@@ -485,6 +525,7 @@ def service_list():
             "source": (row["source"] or "NONE").upper(),
             "source_updated_at": row["source_updated_at"],
             "source_updated_at_local": format_local_time(row["source_updated_at"]),
+            "source_updated_at_local_short": format_local_time_short(row["source_updated_at"]),
         })
     return services
 
@@ -550,6 +591,7 @@ def get_service_by_id(service_id):
         "source": (row["source"] or "NONE").upper(),
         "source_updated_at": row["source_updated_at"],
         "source_updated_at_local": format_local_time(row["source_updated_at"]),
+        "source_updated_at_local_short": format_local_time_short(row["source_updated_at"]),
     }
 
 
@@ -836,6 +878,7 @@ def save_settings(new_settings: dict[str, str]) -> None:
             )
     conn.commit()
     conn.close()
+    invalidate_settings_cache()
 
 
 def normalize_apprise_url(url: str) -> str:
@@ -1282,6 +1325,7 @@ def init_db():
 
     conn.commit()
     conn.close()
+    invalidate_settings_cache()
 
     try:
         initial_admin = (os.getenv("PULSECHECK_OIDC_INITIAL_ADMIN") or getattr(core.config, "OIDC_INITIAL_ADMIN", "") or "").strip()

@@ -880,6 +880,8 @@ def api_delete_one_icon():
     if target_path.is_file():
         try:
             target_path.unlink()
+            from services.icons import invalidate_icon_dir_cache
+            invalidate_icon_dir_cache(target_dir)
             return jsonify({"success": True, "message": f"Icon '{clean_filename}' deleted successfully."})
         except Exception as exc:
             return jsonify({"success": False, "error": f"Failed to delete file: {exc}"}), 500
@@ -907,6 +909,10 @@ def api_delete_all_icons():
                     deleted_count += 1
                 except Exception:
                     pass
+
+    if deleted_count > 0:
+        from services.icons import invalidate_icon_dir_cache
+        invalidate_icon_dir_cache(target_dir)
 
     return jsonify({
         "success": True,
@@ -992,6 +998,8 @@ def api_save_icon_mappings():
         )
         conn.commit()
         conn.close()
+        from core.database import invalidate_settings_cache
+        invalidate_settings_cache()
         return jsonify({"success": True, "message": f"Mapping '{mapping_type}' saved successfully."})
     except Exception as exc:
         return jsonify({"success": False, "error": f"Database error saving mapping: {exc}"}), 500
@@ -1024,6 +1032,8 @@ def api_reset_icon_mappings():
         )
         conn.commit()
         conn.close()
+        from core.database import invalidate_settings_cache
+        invalidate_settings_cache()
         return jsonify({
             "success": True,
             "message": f"Reset '{mapping_type}' to defaults successfully.",

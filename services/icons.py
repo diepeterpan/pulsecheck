@@ -9,6 +9,7 @@ import hashlib
 from html.parser import HTMLParser
 import io
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -23,10 +24,75 @@ from core.config import (
 )
 from core.database import (
     get_db_connection,
+    get_settings_cache_token,
     normalize_service,
     parse_port_protocol,
     parse_hex_bytes,
 )
+
+_ICON_CACHE_LOCK = threading.Lock()
+_ICON_DIR_INDEX_CACHE: dict[tuple[str, tuple[str, ...]], tuple[int, dict[str, Path]]] = {}
+_MFG_ALIASES_CACHE: dict[str, object] = {"token": None, "value": None}
+_CORP_SUFFIXES_CACHE: dict[str, object] = {"token": None, "value": None, "regex": None}
+_SLUGIFY_MFG_CACHE: dict[str, object] = {"token": None, "values": {}}
+
+
+def invalidate_icon_dir_cache(icon_dir: Path | None = None) -> None:
+    """Clear cached icon directory index (for a specific dir or all dirs)."""
+    with _ICON_CACHE_LOCK:
+        if icon_dir is None:
+            _ICON_DIR_INDEX_CACHE.clear()
+        else:
+            target = str(icon_dir)
+            for k in [k for k in _ICON_DIR_INDEX_CACHE if k[0] == target]:
+                _ICON_DIR_INDEX_CACHE.pop(k, None)
+
+
+def _get_icon_dir_index(icon_dir: Path, exts: tuple[str, ...]) -> dict[str, Path]:
+    """Return a cached {stem -> Path} index for an icon directory, auto-invalidated on directory mtime change."""
+    dir_str = str(icon_dir)
+    try:
+        dir_mtime_ns = os.stat(dir_str).st_mtime_ns
+    except OSError:
+        return {}
+
+    cache_key = (dir_str, exts)
+    with _ICON_CACHE_LOCK:
+        cached = _ICON_DIR_INDEX_CACHE.get(cache_key)
+        if cached is not None and cached[0] == dir_mtime_ns:
+            return cached[1]
+
+    ext_priority = {ext: idx for idx, ext in enumerate(exts)}
+    best_by_stem: dict[str, tuple[int, Path]] = {}
+    try:
+        with os.scandir(dir_str) as entries:
+            for entry in entries:
+                try:
+                    if not entry.is_file():
+                        continue
+                    name = entry.name
+                    dot_idx = name.rfind(".")
+                    if dot_idx <= 0:
+                        continue
+                    ext = name[dot_idx:].lower()
+                    prio = ext_priority.get(ext)
+                    if prio is None:
+                        continue
+                    if entry.stat().st_size <= 0:
+                        continue
+                    stem = name[:dot_idx]
+                    prev = best_by_stem.get(stem)
+                    if prev is None or prio < prev[0]:
+                        best_by_stem[stem] = (prio, Path(entry.path))
+                except OSError:
+                    continue
+    except OSError:
+        return {}
+
+    index = {stem: pair[1] for stem, pair in best_by_stem.items()}
+    with _ICON_CACHE_LOCK:
+        _ICON_DIR_INDEX_CACHE[cache_key] = (dir_mtime_ns, index)
+    return index
 
 
 def get_manufacturer_icons_dir() -> Path:
@@ -263,7 +329,13 @@ def get_ignored_icon_hashes() -> set[str]:
 
 
 def get_corporate_suffixes() -> list[str]:
-    """Retrieve list of corporate legal suffixes to strip from manufacturer names."""
+    """Retrieve list of corporate legal suffixes to strip from manufacturer names (cached)."""
+    token = get_settings_cache_token()
+    with _ICON_CACHE_LOCK:
+        if _CORP_SUFFIXES_CACHE["token"] == token and _CORP_SUFFIXES_CACHE["value"] is not None:
+            return list(_CORP_SUFFIXES_CACHE["value"])
+
+    result = list(DEFAULT_CORPORATE_SUFFIXES)
     try:
         conn = get_db_connection()
         row = conn.execute("SELECT value FROM settings WHERE key = 'corporate_suffixes'").fetchone()
@@ -271,10 +343,20 @@ def get_corporate_suffixes() -> list[str]:
         if row and row["value"]:
             parsed = json.loads(row["value"])
             if isinstance(parsed, list):
-                return [str(s).strip().lower() for s in parsed if str(s).strip()]
+                result = [str(s).strip().lower() for s in parsed if str(s).strip()]
     except Exception:
         pass
-    return list(DEFAULT_CORPORATE_SUFFIXES)
+
+    compiled_re = None
+    if result:
+        pattern = r"\b(?:" + "|".join(re.escape(sfx) for sfx in sorted(result, key=len, reverse=True)) + r")\b\.?"
+        compiled_re = re.compile(pattern, flags=re.I)
+
+    with _ICON_CACHE_LOCK:
+        _CORP_SUFFIXES_CACHE["token"] = token
+        _CORP_SUFFIXES_CACHE["value"] = list(result)
+        _CORP_SUFFIXES_CACHE["regex"] = compiled_re
+    return result
 
 
 def _get_http_manager():
@@ -509,7 +591,13 @@ def evaluate_and_adjust_icon_contrast(icon_bytes: bytes, ext: str, tolerance: fl
 
 
 def get_manufacturer_name_aliases() -> dict[str, str]:
-    """Retrieve manufacturer aliases from DB settings or initialize with defaults."""
+    """Retrieve manufacturer aliases from DB settings or initialize with defaults (cached)."""
+    token = get_settings_cache_token()
+    with _ICON_CACHE_LOCK:
+        if _MFG_ALIASES_CACHE["token"] == token and _MFG_ALIASES_CACHE["value"] is not None:
+            return dict(_MFG_ALIASES_CACHE["value"])
+
+    result = dict(DEFAULT_MANUFACTURER_NAME_ALIASES)
     try:
         conn = get_db_connection()
         row = conn.execute("SELECT value FROM settings WHERE key = 'manufacturer_name_aliases'").fetchone()
@@ -517,27 +605,53 @@ def get_manufacturer_name_aliases() -> dict[str, str]:
         if row and row["value"]:
             parsed = json.loads(row["value"])
             if isinstance(parsed, dict) and parsed:
-                return parsed
+                result = parsed
     except Exception:
         pass
-    return dict(DEFAULT_MANUFACTURER_NAME_ALIASES)
+
+    with _ICON_CACHE_LOCK:
+        _MFG_ALIASES_CACHE["token"] = token
+        _MFG_ALIASES_CACHE["value"] = dict(result)
+    return result
 
 
 def slugify_manufacturer(name: str) -> str:
-    """Normalize a manufacturer name into a safe filesystem slug."""
-    s = (name or "").lower().strip()
+    """Normalize a manufacturer name into a safe filesystem slug (cached per settings version)."""
+    raw_key = (name or "").lower().strip()
+    token = get_settings_cache_token()
+    with _ICON_CACHE_LOCK:
+        if _SLUGIFY_MFG_CACHE["token"] != token:
+            _SLUGIFY_MFG_CACHE["token"] = token
+            _SLUGIFY_MFG_CACHE["values"] = {}
+        cached_val = _SLUGIFY_MFG_CACHE["values"].get(raw_key)
+        if cached_val is not None:
+            return cached_val
+
+    s = raw_key
     aliases = get_manufacturer_name_aliases()
     for alias_key, canon_name in aliases.items():
         if alias_key == s or alias_key in s:
             s = canon_name.lower()
             break
-    suffixes = get_corporate_suffixes()
-    if suffixes:
-        pattern = r"\b(?:" + "|".join(re.escape(sfx) for sfx in sorted(suffixes, key=len, reverse=True)) + r")\b\.?"
-        s = re.sub(pattern, "", s, flags=re.I)
+    get_corporate_suffixes()
+    with _ICON_CACHE_LOCK:
+        suffix_re = _CORP_SUFFIXES_CACHE.get("regex")
+    if suffix_re is not None:
+        s = suffix_re.sub("", s)
     s = re.sub(r"[^\w\s-]", "", s)
     s = re.sub(r"[\s-]+", "_", s).strip("_")
-    return s or "unknown"
+    final_slug = s or "unknown"
+
+    with _ICON_CACHE_LOCK:
+        if _SLUGIFY_MFG_CACHE["token"] == token:
+            if len(_SLUGIFY_MFG_CACHE["values"]) > 2048:
+                _SLUGIFY_MFG_CACHE["values"].clear()
+            _SLUGIFY_MFG_CACHE["values"][raw_key] = final_slug
+    return final_slug
+
+
+_MFG_ICON_EXTS = (".png", ".ico", ".jpg", ".svg", ".webp")
+_SVC_ICON_EXTS = (".png", ".ico", ".jpg", ".svg", ".webp", ".gif")
 
 
 def get_manufacturer_icon_path(manufacturer: str | None) -> Path | None:
@@ -546,18 +660,8 @@ def get_manufacturer_icon_path(manufacturer: str | None) -> Path | None:
         return None
     slug = slugify_manufacturer(manufacturer)
     mfg_dir = get_manufacturer_icons_dir()
-    for ext in (".png", ".ico", ".jpg", ".svg", ".webp"):
-        icon_path = mfg_dir / f"{slug}{ext}"
-        if icon_path.is_file() and icon_path.stat().st_size > 0:
-            try:
-                data = icon_path.read_bytes()
-                if not is_valid_image_payload(data):
-                    icon_path.unlink(missing_ok=True)
-                    continue
-            except Exception:
-                pass
-            return icon_path
-    return None
+    index = _get_icon_dir_index(mfg_dir, _MFG_ICON_EXTS)
+    return index.get(slug)
 
 
 def get_manufacturer_icon_url(manufacturer: str | None) -> str | None:
@@ -637,18 +741,11 @@ def get_service_icon_path(service_name: str | None) -> Path | None:
         candidates.append(product_slug)
 
     svc_dir = get_service_icons_dir()
+    index = _get_icon_dir_index(svc_dir, _SVC_ICON_EXTS)
     for slug in candidates:
-        for ext in (".png", ".ico", ".jpg", ".svg", ".webp", ".gif"):
-            icon_path = svc_dir / f"{slug}{ext}"
-            if icon_path.is_file() and icon_path.stat().st_size > 0:
-                try:
-                    data = icon_path.read_bytes()
-                    if not is_valid_image_payload(data):
-                        icon_path.unlink(missing_ok=True)
-                        continue
-                except Exception:
-                    pass
-                return icon_path
+        icon_path = index.get(slug)
+        if icon_path is not None:
+            return icon_path
     return None
 
 
@@ -828,6 +925,7 @@ def resolve_and_cache_manufacturer_icon(manufacturer: str, force_refresh: bool =
         try:
             with open(actual_path, "wb") as f:
                 f.write(icon_bytes)
+            invalidate_icon_dir_cache(mfg_dir)
             return f"/static/manufacturer-icons/{slug}{ext}"
         except Exception as exc:
             print(f"[IconCache] Failed to write {actual_path}: {exc}")
@@ -1619,6 +1717,7 @@ def resolve_and_cache_service_icon(service_name: str, force_refresh: bool = Fals
             for old_ext in (".png", ".ico", ".jpg", ".svg", ".webp", ".gif"):
                 if old_ext != ext:
                     (svc_dir / f"{save_slug}{old_ext}").unlink(missing_ok=True)
+            invalidate_icon_dir_cache(svc_dir)
             return f"/static/service-icons/{save_slug}{ext}"
         except Exception as exc:
             print(f"[ServiceIconCache] Failed to write {actual_path}: {exc}")

@@ -301,30 +301,14 @@ def debug_profile():
 
 @home_bp.route("/static/manufacturer-icons/<path:filename>", endpoint="serve_manufacturer_icon")
 def serve_manufacturer_icon(filename):
-    """Serve manufacturer logos cached on disk."""
-    icon_path = MANUFACTURER_ICONS_DIR / filename
-    if icon_path.is_file():
-        try:
-            if not is_valid_image_payload(icon_path.read_bytes()):
-                icon_path.unlink(missing_ok=True)
-                abort(404)
-        except Exception:
-            pass
-    return send_from_directory(MANUFACTURER_ICONS_DIR, filename)
+    """Serve manufacturer logos cached on disk with browser cache headers."""
+    return send_from_directory(MANUFACTURER_ICONS_DIR, filename, max_age=86400)
 
 
 @home_bp.route("/static/service-icons/<path:filename>", endpoint="serve_service_icon")
 def serve_service_icon(filename):
-    """Serve service / product logos cached on disk."""
-    icon_path = SERVICE_ICONS_DIR / filename
-    if icon_path.is_file():
-        try:
-            if not is_valid_image_payload(icon_path.read_bytes()):
-                icon_path.unlink(missing_ok=True)
-                abort(404)
-        except Exception:
-            pass
-    return send_from_directory(SERVICE_ICONS_DIR, filename)
+    """Serve service / product logos cached on disk with browser cache headers."""
+    return send_from_directory(SERVICE_ICONS_DIR, filename, max_age=86400)
 
 
 @home_bp.route("/preview/email", endpoint="preview_email")

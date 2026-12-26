@@ -174,6 +174,9 @@ def import_settings_encrypted(file_content: bytes | str, password: str) -> tuple
     finally:
         conn.close()
 
+    from core.database import invalidate_settings_cache
+    invalidate_settings_cache()
+
     msg = f"Successfully imported {len(settings_to_apply)} settings"
     if restored_users_count > 0:
         msg += f" and {restored_users_count} authorized users"

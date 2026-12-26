@@ -1646,6 +1646,79 @@ custom-app.local,Test Custom,0,0,tcp,9999,custom,,,01 02 03,04 05
         self.assertIn("Source: NONE", none_html)
         self.assertIn("Date: —", none_html)
 
+    @patch("app.trigger_service_icon_resolution_async")
+    @patch("app.trigger_discovery_async")
+    @patch("app.scan_service")
+    def test_services_list_displays_source_and_date_columns_and_filters(self, mock_scan, mock_disc, mock_icon):
+        pulsecheck_app.add_service(
+            name="list-manual.local",
+            paused=True,
+            source="MANUAL",
+            source_updated_at="2026-03-15 10:30:45 UTC",
+        )
+        pulsecheck_app.add_service(
+            name="list-import.local",
+            paused=True,
+            source="IMPORT",
+            source_updated_at="2026-04-20 14:05:00 UTC",
+        )
+        pulsecheck_app.add_service(name="list-none.local", paused=True)
+
+        resp = self.client.get("/services")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.data.decode("utf-8")
+
+        # Column headers and filter inputs exist
+        self.assertIn('data-col-id="source"', html)
+        self.assertIn('data-col-id="date"', html)
+        self.assertIn('id="filter-col-source"', html)
+        self.assertIn('id="filter-col-date"', html)
+
+        # Badges and short/full date rendering
+        self.assertIn('badge source-manual">MANUAL</span>', html)
+        self.assertIn('badge source-import">IMPORT</span>', html)
+        self.assertIn('badge source-none">NONE</span>', html)
+        self.assertIn('title="No date recorded">—</span>', html)
+
+        # Verify column ordering: Ports -> Source -> Date -> Actions
+        ports_idx = html.index('data-sort-col="ports"')
+        source_idx = html.index('data-sort-col="source"')
+        date_idx = html.index('data-sort-col="date"')
+        actions_idx = html.index('class="col-actions is-resizable"')
+        self.assertTrue(ports_idx < source_idx < date_idx < actions_idx)
+
+    def test_icon_directory_cache_and_http_cache_headers(self):
+        from pathlib import Path
+        from services.icons import invalidate_icon_dir_cache
+
+        tmp_svc_dir = Path(self.temp_dir.name) / "service_icons"
+        tmp_svc_dir.mkdir(parents=True, exist_ok=True)
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+        with patch.object(pulsecheck_app, "SERVICE_ICONS_DIR", tmp_svc_dir), \
+             patch("routes.home.SERVICE_ICONS_DIR", tmp_svc_dir):
+            # Initially absent
+            self.assertIsNone(pulsecheck_app.get_service_icon_url("cachetest.local"))
+
+            # Add icon file + invalidate cache -> resolves immediately
+            icon_file = tmp_svc_dir / "cachetest.png"
+            icon_file.write_bytes(png_bytes)
+            invalidate_icon_dir_cache(tmp_svc_dir)
+            self.assertEqual(
+                pulsecheck_app.get_service_icon_url("cachetest.local"),
+                "/static/service-icons/cachetest.png",
+            )
+
+            # Serving icon includes 24h Cache-Control max-age
+            resp = self.client.get("/static/service-icons/cachetest.png")
+            self.assertEqual(resp.status_code, 200)
+            self.assertIn("max-age=86400", resp.headers.get("Cache-Control", ""))
+
+            # Remove icon file + invalidate cache -> clears immediately
+            icon_file.unlink()
+            invalidate_icon_dir_cache(tmp_svc_dir)
+            self.assertIsNone(pulsecheck_app.get_service_icon_url("cachetest.local"))
+
 
 if __name__ == "__main__":
     unittest.main()
