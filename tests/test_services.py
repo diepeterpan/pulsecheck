@@ -1687,6 +1687,14 @@ custom-app.local,Test Custom,0,0,tcp,9999,custom,,,01 02 03,04 05
         actions_idx = html.index('class="col-actions is-resizable"')
         self.assertTrue(ports_idx < source_idx < date_idx < actions_idx)
 
+        # Default load (no filter_source query param) must select All (''), NOT NONE
+        self.assertNotIn('<option value="none" selected>', html)
+
+        # Explicit ?filter_source=none must select NONE
+        resp_none = self.client.get("/services?filter_source=none")
+        self.assertEqual(resp_none.status_code, 200)
+        self.assertIn('<option value="none" selected>', resp_none.data.decode("utf-8"))
+
     def test_icon_directory_cache_and_http_cache_headers(self):
         from pathlib import Path
         from services.icons import invalidate_icon_dir_cache

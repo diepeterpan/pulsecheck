@@ -641,10 +641,18 @@ button.danger {
 .services-table,
 .services-table {
     width: 100%;
+    table-layout: fixed;
     border-collapse: separate;
     border-spacing: 0;
     margin: 0;
 }
+
+.services-table col.col-cg-select { width: 58px; }
+.services-table col.col-cg-paused { width: 92px; }
+.services-table col.col-cg-ports { width: 120px; }
+.services-table col.col-cg-source { width: 96px; }
+.services-table col.col-cg-date { width: 140px; }
+.services-table col.col-cg-actions { width: 132px; }
 
 .services-table th,
 .services-table th {
@@ -654,7 +662,7 @@ button.danger {
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    padding: 10px 14px;
+    padding: 9px 10px;
     border-bottom: 1px solid #e2e8f0;
     white-space: nowrap;
     text-align: left;
@@ -718,12 +726,17 @@ body.is-resizing-column * {
 
 .services-table td,
 .services-table td {
-    padding: 10px 14px;
+    padding: 9px 10px;
     border-bottom: 1px solid #f1f5f9;
     white-space: nowrap;
     vertical-align: middle;
     font-size: 0.9rem;
     text-align: left;
+}
+
+.services-table th.col-select,
+.services-table td.col-select {
+    padding: 9px 6px;
 }
 
 .services-table tbody tr.service-row {
@@ -1693,8 +1706,6 @@ body.is-resizing-column * {
 
 .services-table tbody tr.service-row {
     scroll-margin-top: var(--services-scroll-margin, 120px);
-    content-visibility: auto;
-    contain-intrinsic-size: auto 48px;
 }
 
 .services-table .service-name-container {
@@ -3588,10 +3599,10 @@ button:disabled {
     top: 0;
     z-index: 30;
     background: #ffffff;
-    padding: 16px 20px 14px;
+    padding: 14px 16px;
     border-bottom: 1px solid #e2e8f0;
     box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
-    margin: -1.25rem -1.25rem 1.25rem -1.25rem;
+    margin: 0 -16px 16px -16px;
 }
 
 /* Stat Tiles Row — 4 tiles taking 25% width each */

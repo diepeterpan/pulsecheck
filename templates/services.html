@@ -40,7 +40,7 @@
     <div class="table-responsive">
       <table class="services-table services-table">
         <colgroup>
-          <col class="col-cg-select" data-col-id="select" style="width: 44px;">
+          <col class="col-cg-select" data-col-id="select">
           <col class="col-cg-service" data-col-id="service">
           <col class="col-cg-network" data-col-id="network">
           <col class="col-cg-paused" data-col-id="paused">
@@ -101,11 +101,12 @@
                 <input type="search" id="filter-col-ports" class="column-filter-input" data-col="ports" placeholder="Filter port..." value="{{ request.args.get('filter_ports', '') }}" autocomplete="off" aria-label="Filter ports">
               </th>
               <th class="col-filter-cell col-source" data-col-id="source">
+                {% set selected_source = (request.args.get('filter_source') or '') | lower %}
                 <select id="filter-col-source" class="column-filter-select" data-col="source" aria-label="Filter source">
                   <option value="">All</option>
-                  <option value="import" {% if request.args.get('filter_source')|lower == 'import' %}selected{% endif %}>IMPORT</option>
-                  <option value="manual" {% if request.args.get('filter_source')|lower == 'manual' %}selected{% endif %}>MANUAL</option>
-                  <option value="none" {% if request.args.get('filter_source')|lower == 'none' %}selected{% endif %}>NONE</option>
+                  <option value="import" {% if selected_source == 'import' %}selected{% endif %}>IMPORT</option>
+                  <option value="manual" {% if selected_source == 'manual' %}selected{% endif %}>MANUAL</option>
+                  <option value="none" {% if selected_source == 'none' %}selected{% endif %}>NONE</option>
                 </select>
               </th>
               <th class="col-filter-cell col-date" data-col-id="date">
