@@ -1697,34 +1697,34 @@ custom-app.local,Test Custom,0,0,tcp,9999,custom,,,01 02 03,04 05
 
     def test_icon_directory_cache_and_http_cache_headers(self):
         from pathlib import Path
-        from services.icons import invalidate_icon_dir_cache
+        from PIL import Image
 
         tmp_svc_dir = Path(self.temp_dir.name) / "service_icons"
         tmp_svc_dir.mkdir(parents=True, exist_ok=True)
-        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+        buf = io.BytesIO()
+        Image.new("RGB", (2, 2), color=(10, 20, 30)).save(buf, format="PNG")
+        png_bytes = buf.getvalue()
 
         with patch.object(pulsecheck_app, "SERVICE_ICONS_DIR", tmp_svc_dir), \
              patch("routes.home.SERVICE_ICONS_DIR", tmp_svc_dir):
             # Initially absent
             self.assertIsNone(pulsecheck_app.get_service_icon_url("cachetest.local"))
 
-            # Add icon file + invalidate cache -> resolves immediately
+            # Add valid icon file -> resolves immediately
             icon_file = tmp_svc_dir / "cachetest.png"
             icon_file.write_bytes(png_bytes)
-            invalidate_icon_dir_cache(tmp_svc_dir)
             self.assertEqual(
                 pulsecheck_app.get_service_icon_url("cachetest.local"),
                 "/static/service-icons/cachetest.png",
             )
 
             # Serving icon includes 24h Cache-Control max-age
-            resp = self.client.get("/static/service-icons/cachetest.png")
-            self.assertEqual(resp.status_code, 200)
-            self.assertIn("max-age=86400", resp.headers.get("Cache-Control", ""))
+            with self.client.get("/static/service-icons/cachetest.png") as resp:
+                self.assertEqual(resp.status_code, 200)
+                self.assertIn("max-age=86400", resp.headers.get("Cache-Control", ""))
 
-            # Remove icon file + invalidate cache -> clears immediately
+            # Remove icon file -> clears immediately
             icon_file.unlink()
-            invalidate_icon_dir_cache(tmp_svc_dir)
             self.assertIsNone(pulsecheck_app.get_service_icon_url("cachetest.local"))
 
 

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import threading
 import urllib.parse
@@ -31,68 +32,56 @@ from core.database import (
 )
 
 _ICON_CACHE_LOCK = threading.Lock()
-_ICON_DIR_INDEX_CACHE: dict[tuple[str, tuple[str, ...]], tuple[int, dict[str, Path]]] = {}
+_VALIDATED_ICON_CACHE: dict[tuple[str, int, int], bool] = {}
 _MFG_ALIASES_CACHE: dict[str, object] = {"token": None, "value": None}
 _CORP_SUFFIXES_CACHE: dict[str, object] = {"token": None, "value": None, "regex": None}
 _SLUGIFY_MFG_CACHE: dict[str, object] = {"token": None, "values": {}}
 
 
 def invalidate_icon_dir_cache(icon_dir: Path | None = None) -> None:
-    """Clear cached icon directory index (for a specific dir or all dirs)."""
+    """Clear validated icon file cache (for a specific dir or all dirs)."""
     with _ICON_CACHE_LOCK:
         if icon_dir is None:
-            _ICON_DIR_INDEX_CACHE.clear()
+            _VALIDATED_ICON_CACHE.clear()
         else:
-            target = str(icon_dir)
-            for k in [k for k in _ICON_DIR_INDEX_CACHE if k[0] == target]:
-                _ICON_DIR_INDEX_CACHE.pop(k, None)
+            prefix = str(icon_dir)
+            for k in [k for k in _VALIDATED_ICON_CACHE if k[0].startswith(prefix)]:
+                _VALIDATED_ICON_CACHE.pop(k, None)
 
 
-def _get_icon_dir_index(icon_dir: Path, exts: tuple[str, ...]) -> dict[str, Path]:
-    """Return a cached {stem -> Path} index for an icon directory, auto-invalidated on directory mtime change."""
-    dir_str = str(icon_dir)
-    try:
-        dir_mtime_ns = os.stat(dir_str).st_mtime_ns
-    except OSError:
-        return {}
-
-    cache_key = (dir_str, exts)
-    with _ICON_CACHE_LOCK:
-        cached = _ICON_DIR_INDEX_CACHE.get(cache_key)
-        if cached is not None and cached[0] == dir_mtime_ns:
-            return cached[1]
-
-    ext_priority = {ext: idx for idx, ext in enumerate(exts)}
-    best_by_stem: dict[str, tuple[int, Path]] = {}
-    try:
-        with os.scandir(dir_str) as entries:
-            for entry in entries:
-                try:
-                    if not entry.is_file():
-                        continue
-                    name = entry.name
-                    dot_idx = name.rfind(".")
-                    if dot_idx <= 0:
-                        continue
-                    ext = name[dot_idx:].lower()
-                    prio = ext_priority.get(ext)
-                    if prio is None:
-                        continue
-                    if entry.stat().st_size <= 0:
-                        continue
-                    stem = name[:dot_idx]
-                    prev = best_by_stem.get(stem)
-                    if prev is None or prio < prev[0]:
-                        best_by_stem[stem] = (prio, Path(entry.path))
-                except OSError:
+def _find_valid_cached_icon(icon_dir: Path, slugs: list[str], exts: tuple[str, ...]) -> Path | None:
+    """Find first existing non-empty valid icon file matching slugs/exts, caching payload validation by (path, mtime_ns, size)."""
+    for slug in slugs:
+        for ext in exts:
+            icon_path = icon_dir / f"{slug}{ext}"
+            try:
+                st = os.stat(icon_path)
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
+                continue
+            cache_key = (str(icon_path), st.st_mtime_ns, st.st_size)
+            with _ICON_CACHE_LOCK:
+                is_valid = _VALIDATED_ICON_CACHE.get(cache_key)
+            if is_valid is True:
+                return icon_path
+            if is_valid is False:
+                continue
+            try:
+                data = icon_path.read_bytes()
+                if not is_valid_image_payload(data):
+                    icon_path.unlink(missing_ok=True)
+                    with _ICON_CACHE_LOCK:
+                        _VALIDATED_ICON_CACHE[cache_key] = False
                     continue
-    except OSError:
-        return {}
-
-    index = {stem: pair[1] for stem, pair in best_by_stem.items()}
-    with _ICON_CACHE_LOCK:
-        _ICON_DIR_INDEX_CACHE[cache_key] = (dir_mtime_ns, index)
-    return index
+                with _ICON_CACHE_LOCK:
+                    if len(_VALIDATED_ICON_CACHE) > 4096:
+                        _VALIDATED_ICON_CACHE.clear()
+                    _VALIDATED_ICON_CACHE[cache_key] = True
+            except Exception:
+                pass
+            return icon_path
+    return None
 
 
 def get_manufacturer_icons_dir() -> Path:
@@ -659,9 +648,7 @@ def get_manufacturer_icon_path(manufacturer: str | None) -> Path | None:
     if not manufacturer or manufacturer.strip().upper() in ("", "NONE"):
         return None
     slug = slugify_manufacturer(manufacturer)
-    mfg_dir = get_manufacturer_icons_dir()
-    index = _get_icon_dir_index(mfg_dir, _MFG_ICON_EXTS)
-    return index.get(slug)
+    return _find_valid_cached_icon(get_manufacturer_icons_dir(), [slug], _MFG_ICON_EXTS)
 
 
 def get_manufacturer_icon_url(manufacturer: str | None) -> str | None:
@@ -741,12 +728,7 @@ def get_service_icon_path(service_name: str | None) -> Path | None:
         candidates.append(product_slug)
 
     svc_dir = get_service_icons_dir()
-    index = _get_icon_dir_index(svc_dir, _SVC_ICON_EXTS)
-    for slug in candidates:
-        icon_path = index.get(slug)
-        if icon_path is not None:
-            return icon_path
-    return None
+    return _find_valid_cached_icon(svc_dir, candidates, _SVC_ICON_EXTS)
 
 
 def get_service_icon_url(service_name: str | None) -> str | None:
