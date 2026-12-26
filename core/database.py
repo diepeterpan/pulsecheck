@@ -404,11 +404,26 @@ def compute_overall_status(port_statuses: dict[int | str, str]) -> str:
     return "offline"
 
 
+VALID_SERVICE_SOURCES = ("IMPORT", "MANUAL", "NONE")
+
+
+def normalize_service_source(value: str | None) -> str:
+    cleaned = (value or "NONE").strip().upper()
+    if cleaned not in VALID_SERVICE_SOURCES:
+        raise ValueError(f"Invalid service source '{value}'. Must be one of: {', '.join(VALID_SERVICE_SOURCES)}.")
+    return cleaned
+
+
+def get_current_utc_timestamp_str() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
 def service_list():
     conn = get_db_connection()
     rows = conn.execute(
         "SELECT id, name, comment, paused, use_proxy, request_type, port_protocol, created_at, "
-        "discovered_ip, discovered_mac, discovered_manufacturer, http_username, http_password FROM services ORDER BY name ASC"
+        "discovered_ip, discovered_mac, discovered_manufacturer, http_username, http_password, "
+        "source, source_updated_at FROM services ORDER BY name ASC"
     ).fetchall()
 
     check_rows = conn.execute(
@@ -467,6 +482,9 @@ def service_list():
             "discovered_manufacturer": row["discovered_manufacturer"],
             "http_username": row["http_username"] or "",
             "http_password": row["http_password"] or "",
+            "source": (row["source"] or "NONE").upper(),
+            "source_updated_at": row["source_updated_at"],
+            "source_updated_at_local": format_local_time(row["source_updated_at"]),
         })
     return services
 
@@ -475,7 +493,8 @@ def get_service_by_id(service_id):
     conn = get_db_connection()
     row = conn.execute(
         "SELECT id, name, comment, paused, use_proxy, request_type, port_protocol, created_at, "
-        "discovered_ip, discovered_mac, discovered_manufacturer, http_username, http_password FROM services WHERE id = ?",
+        "discovered_ip, discovered_mac, discovered_manufacturer, http_username, http_password, "
+        "source, source_updated_at FROM services WHERE id = ?",
         (service_id,),
     ).fetchone()
     check_rows = conn.execute(
@@ -528,7 +547,28 @@ def get_service_by_id(service_id):
         "discovered_manufacturer": row["discovered_manufacturer"],
         "http_username": row["http_username"] or "",
         "http_password": row["http_password"] or "",
+        "source": (row["source"] or "NONE").upper(),
+        "source_updated_at": row["source_updated_at"],
+        "source_updated_at_local": format_local_time(row["source_updated_at"]),
     }
+
+
+def mark_service_source_imported_if_needed(service_name: str, updated_at: str | None = None) -> bool:
+    """Update a matched service's source to IMPORT and timestamp if it was not already IMPORT."""
+    ts = updated_at or get_current_utc_timestamp_str()
+    conn = get_db_connection()
+    cur = conn.execute(
+        """
+        UPDATE services
+        SET source = 'IMPORT', source_updated_at = ?
+        WHERE name = ? AND COALESCE(UPPER(source), 'NONE') != 'IMPORT'
+        """,
+        (ts, service_name),
+    )
+    updated = cur.rowcount > 0
+    conn.commit()
+    conn.close()
+    return updated
 
 
 def service_exists(service_name: str):
@@ -1145,10 +1185,21 @@ def init_db():
             discovered_manufacturer TEXT DEFAULT NULL,
             http_username TEXT NOT NULL DEFAULT '',
             http_password TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT 'NONE',
+            source_updated_at TEXT DEFAULT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         """
     )
+
+    # Idempotent column migrations for existing databases
+    existing_service_cols = {
+        row["name"] for row in conn.execute("PRAGMA table_info(services)").fetchall()
+    }
+    if "source" not in existing_service_cols:
+        conn.execute("ALTER TABLE services ADD COLUMN source TEXT NOT NULL DEFAULT 'NONE'")
+    if "source_updated_at" not in existing_service_cols:
+        conn.execute("ALTER TABLE services ADD COLUMN source_updated_at TEXT DEFAULT NULL")
 
     conn.execute(
         """

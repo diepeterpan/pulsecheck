@@ -34,11 +34,16 @@
   <!-- TAB 1: Service Configuration Panel -->
   <div id="panel-service-config" class="service-tab-panel edit-service-layout" role="tabpanel" aria-labelledby="tab-service-config">
     <div class="service-tab-card tab-main-card">
-      <div class="tab-card-header" style="margin-bottom: 4px;">
+      <div class="tab-card-header" style="margin-bottom: 4px; flex-wrap: wrap; gap: 8px;">
         <h3>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: #556453;"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
           Service Configuration
         </h3>
+        {% if not is_add %}
+          <div class="service-source-meta" style="font-size: 0.8rem; color: #94a3b8; text-align: right; white-space: nowrap;">
+            Source: {{ item.source or 'NONE' }} &nbsp;&nbsp; Date: {{ item.source_updated_at_local or '—' }}
+          </div>
+        {% endif %}
       </div>
       <p class="tab-card-subtitle" style="margin-bottom: 20px;">
         {% if is_add %}

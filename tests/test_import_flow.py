@@ -425,6 +425,111 @@ legacy-1.local,Test 1,0,0,http,80,web,/status,ok,,
         self.assertIn('id="export-password-confirm-input"', html)
         self.assertIn('id="export-password-error"', html)
 
+    @patch("app.trigger_service_icon_resolution_async")
+    @patch("app.trigger_discovery_async")
+    @patch("app.scan_service")
+    @patch("app.diagnose_service_ports", return_value={"ports": []})
+    @patch("app.discover_ports", return_value=[80])
+    def test_text_import_sets_and_updates_source_and_datetime(
+        self, mock_discover, mock_diag, mock_scan, mock_disc_async, mock_icon_async
+    ):
+        # 1. Existing NONE service
+        none_id = pulsecheck_app.add_service(name="existing-none.local", comment="keep-me", paused=True)
+        # 2. Existing MANUAL service with an older timestamp
+        manual_id = pulsecheck_app.add_service(
+            name="existing-manual.local",
+            paused=True,
+            source="MANUAL",
+            source_updated_at="2024-05-01 10:00:00 UTC",
+        )
+        # 3. Existing IMPORT service with an older timestamp that must NOT be overwritten
+        import_id = pulsecheck_app.add_service(
+            name="existing-import.local",
+            paused=True,
+            source="IMPORT",
+            source_updated_at="2025-01-01 00:00:00 UTC",
+        )
+
+        summary = pulsecheck_app.import_service_names([
+            "existing-none.local",
+            "existing-manual.local",
+            "existing-import.local",
+            "brand-new-text.local",
+        ])
+
+        self.assertEqual(summary["imported"], 1)
+        self.assertEqual(summary["skipped"], 3)
+
+        svc_none = pulsecheck_app.get_service_by_id(none_id)
+        self.assertEqual(svc_none["source"], "IMPORT")
+        self.assertIsNotNone(svc_none["source_updated_at"])
+        self.assertEqual(svc_none["comment"], "keep-me")
+
+        svc_manual = pulsecheck_app.get_service_by_id(manual_id)
+        self.assertEqual(svc_manual["source"], "IMPORT")
+        self.assertNotEqual(svc_manual["source_updated_at"], "2024-05-01 10:00:00 UTC")
+
+        svc_import = pulsecheck_app.get_service_by_id(import_id)
+        self.assertEqual(svc_import["source"], "IMPORT")
+        self.assertEqual(svc_import["source_updated_at"], "2025-01-01 00:00:00 UTC")
+
+        svc_new = next(s for s in pulsecheck_app.service_list() if s["name"] == "brand-new-text.local")
+        self.assertEqual(svc_new["source"], "IMPORT")
+        self.assertIsNotNone(svc_new["source_updated_at"])
+
+    @patch("app.trigger_service_icon_resolution_async")
+    @patch("app.trigger_discovery_async")
+    @patch("app.scan_service")
+    def test_csv_import_sets_and_updates_source_and_datetime_and_export_excludes_them(
+        self, mock_scan, mock_disc_async, mock_icon_async
+    ):
+        none_id = pulsecheck_app.add_service(name="csv-none.local", comment="orig", paused=True)
+        manual_id = pulsecheck_app.add_service(
+            name="csv-manual.local",
+            paused=True,
+            source="MANUAL",
+            source_updated_at="2024-06-01 12:00:00 UTC",
+        )
+        import_id = pulsecheck_app.add_service(
+            name="csv-import.local",
+            paused=True,
+            source="IMPORT",
+            source_updated_at="2025-02-02 00:00:00 UTC",
+        )
+
+        csv_payload = """Service,Comment,Paused,Proxy,Protocol,Ports
+csv-none.local,overwritten?,0,0,http,80
+csv-manual.local,manual,0,0,http,80
+csv-import.local,imported,0,0,http,80
+csv-brand-new.local,fresh,0,0,https,443
+"""
+        summary = pulsecheck_app.import_services_from_csv(csv_payload)
+        self.assertEqual(summary["imported"], 1)
+        self.assertEqual(summary["skipped"], 3)
+
+        svc_none = pulsecheck_app.get_service_by_id(none_id)
+        self.assertEqual(svc_none["source"], "IMPORT")
+        self.assertIsNotNone(svc_none["source_updated_at"])
+        self.assertEqual(svc_none["comment"], "orig")
+
+        svc_manual = pulsecheck_app.get_service_by_id(manual_id)
+        self.assertEqual(svc_manual["source"], "IMPORT")
+        self.assertNotEqual(svc_manual["source_updated_at"], "2024-06-01 12:00:00 UTC")
+
+        svc_import = pulsecheck_app.get_service_by_id(import_id)
+        self.assertEqual(svc_import["source"], "IMPORT")
+        self.assertEqual(svc_import["source_updated_at"], "2025-02-02 00:00:00 UTC")
+
+        svc_new = next(s for s in pulsecheck_app.service_list() if s["name"] == "csv-brand-new.local")
+        self.assertEqual(svc_new["source"], "IMPORT")
+        self.assertIsNotNone(svc_new["source_updated_at"])
+
+        # CSV export must NOT include Source or source_updated_at columns
+        exported_csv, _ = pulsecheck_app.export_services_csv()
+        header_line = exported_csv.splitlines()[0]
+        self.assertNotIn("Source", header_line)
+        self.assertNotIn("source_updated_at", header_line)
+
 
 if __name__ == "__main__":
     unittest.main()

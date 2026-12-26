@@ -1550,6 +1550,102 @@ custom-app.local,Test Custom,0,0,tcp,9999,custom,,,01 02 03,04 05
         # Cleanup
         pulsecheck_app.delete_service(svc_id)
 
+    def test_service_source_schema_migration_adds_columns_with_none_default(self):
+        conn = pulsecheck_app.get_db_connection()
+        conn.execute("DROP TABLE services")
+        conn.execute(
+            """
+            CREATE TABLE services (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                comment TEXT NOT NULL DEFAULT '',
+                paused INTEGER NOT NULL DEFAULT 0,
+                use_proxy INTEGER NOT NULL DEFAULT 0,
+                request_type TEXT NOT NULL DEFAULT 'web',
+                port_protocol TEXT NOT NULL DEFAULT '[]',
+                discovered_ip TEXT DEFAULT NULL,
+                discovered_mac TEXT DEFAULT NULL,
+                discovered_manufacturer TEXT DEFAULT NULL,
+                http_username TEXT NOT NULL DEFAULT '',
+                http_password TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute("INSERT INTO services (name) VALUES ('legacy-migrated.local')")
+        conn.commit()
+        conn.close()
+
+        pulsecheck_app.init_db()
+
+        svcs = pulsecheck_app.service_list()
+        migrated = next(s for s in svcs if s["name"] == "legacy-migrated.local")
+        self.assertEqual(migrated["source"], "NONE")
+        self.assertIsNone(migrated["source_updated_at"])
+        self.assertIsNone(migrated["source_updated_at_local"])
+
+    @patch("app.trigger_service_icon_resolution_async")
+    @patch("app.trigger_discovery_async")
+    @patch("app.scan_service")
+    def test_service_source_ui_add_sets_manual_and_edit_is_readonly(self, mock_scan, mock_disc, mock_icon):
+        # 1. Add Service screen should NOT show Source / Date metadata
+        add_get = self.client.get("/services/add")
+        self.assertEqual(add_get.status_code, 200)
+        add_html = add_get.data.decode("utf-8")
+        self.assertNotIn("service-source-meta", add_html)
+
+        # 2. Adding via UI sets Source = MANUAL and Date = insert timestamp
+        add_post = self.client.post(
+            "/services/add",
+            data={"name": "manual-ui.local", "comment": "Created in UI"},
+            follow_redirects=True,
+        )
+        self.assertEqual(add_post.status_code, 200)
+
+        svc = next(s for s in pulsecheck_app.service_list() if s["name"] == "manual-ui.local")
+        self.assertEqual(svc["source"], "MANUAL")
+        self.assertIsNotNone(svc["source_updated_at"])
+        self.assertTrue(svc["source_updated_at_local"])
+        original_ts = svc["source_updated_at"]
+
+        # 3. Edit screen displays read-only Source and local Date, with no editable inputs for them
+        edit_get = self.client.get(f"/services/{svc['id']}/edit")
+        self.assertEqual(edit_get.status_code, 200)
+        edit_html = edit_get.data.decode("utf-8")
+        self.assertIn("service-source-meta", edit_html)
+        self.assertIn("Source: MANUAL", edit_html)
+        self.assertIn(f"Date: {svc['source_updated_at_local']}", edit_html)
+        self.assertNotIn('name="source"', edit_html)
+        self.assertNotIn('name="source_updated_at"', edit_html)
+
+        # 4. Submitting forged source/date fields on Edit POST does not alter stored values
+        edit_post = self.client.post(
+            f"/services/{svc['id']}/edit",
+            data={
+                "name": "manual-ui.local",
+                "comment": "Updated comment",
+                "source": "IMPORT",
+                "source_updated_at": "2000-01-01 00:00:00 UTC",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(edit_post.status_code, 200)
+        reloaded = pulsecheck_app.get_service_by_id(svc["id"])
+        self.assertEqual(reloaded["comment"], "Updated comment")
+        self.assertEqual(reloaded["source"], "MANUAL")
+        self.assertEqual(reloaded["source_updated_at"], original_ts)
+
+        # 5. Service with NONE source and NULL date displays 'Date: —'
+        none_id = pulsecheck_app.add_service(name="none-default.local", paused=True)
+        none_svc = pulsecheck_app.get_service_by_id(none_id)
+        self.assertEqual(none_svc["source"], "NONE")
+        self.assertIsNone(none_svc["source_updated_at"])
+        none_edit = self.client.get(f"/services/{none_id}/edit")
+        self.assertEqual(none_edit.status_code, 200)
+        none_html = none_edit.data.decode("utf-8")
+        self.assertIn("Source: NONE", none_html)
+        self.assertIn("Date: —", none_html)
+
 
 if __name__ == "__main__":
     unittest.main()

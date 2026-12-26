@@ -12,9 +12,11 @@ from flask import (
 )
 
 from core.database import (
+    get_current_utc_timestamp_str,
     get_db_connection,
     get_service_by_id,
     normalize_service,
+    normalize_service_source,
     normalize_url_path,
     derive_match,
     service_exists,
@@ -93,6 +95,8 @@ def add_service(
     port_protocol: list | str | None = None,
     http_username: str = "",
     http_password: str = "",
+    source: str = "NONE",
+    source_updated_at: str | None = None,
 ):
     """Add a new service. `ports` or `port_protocol` may be a JSON string, a list[dict], or a list[int]."""
     target_name = service_name if service_name is not None else name
@@ -140,11 +144,25 @@ def add_service(
 
     clean_user = (http_username or "").strip()
     clean_pass = str(http_password or "")
+    normalized_source = normalize_service_source(source)
+    effective_source_dt = source_updated_at
+    if normalized_source != "NONE" and not effective_source_dt:
+        effective_source_dt = get_current_utc_timestamp_str()
 
     conn = get_db_connection()
     cursor = conn.execute(
-        "INSERT INTO services (name, comment, paused, use_proxy, request_type, port_protocol, http_username, http_password) VALUES (?, ?, ?, ?, 'web', ?, ?, ?)",
-        (normalized, (comment or "").strip(), int(paused), int(use_proxy), port_protocol_to_json(detected), clean_user, clean_pass),
+        "INSERT INTO services (name, comment, paused, use_proxy, request_type, port_protocol, http_username, http_password, source, source_updated_at) VALUES (?, ?, ?, ?, 'web', ?, ?, ?, ?, ?)",
+        (
+            normalized,
+            (comment or "").strip(),
+            int(paused),
+            int(use_proxy),
+            port_protocol_to_json(detected),
+            clean_user,
+            clean_pass,
+            normalized_source,
+            effective_source_dt,
+        ),
     )
     conn.commit()
     service_id = cursor.lastrowid
@@ -402,6 +420,7 @@ def add_service_route():
                 icmp_enabled=icmp_enabled,
                 http_username=http_username,
                 http_password=http_password,
+                source="MANUAL",
             )
         except ValueError as exc:
             flash(str(exc))

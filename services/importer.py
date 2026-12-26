@@ -13,7 +13,9 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives import hashes
 
 from core.database import (
+    get_current_utc_timestamp_str,
     get_db_connection,
+    mark_service_source_imported_if_needed,
     normalize_service,
     derive_match,
     normalize_url_path,
@@ -324,6 +326,7 @@ def import_services_from_csv(
             continue
 
         if service_exists(normalized):
+            mark_service_source_imported_if_needed(normalized)
             summary["skipped"] += 1
             summary["skipped_services"].append(normalized)
             continue
@@ -445,10 +448,11 @@ def import_services_from_csv(
                     else:
                         p["url_path"] = ""
 
+        import_ts = get_current_utc_timestamp_str()
         conn = get_db_connection()
         cursor = conn.execute(
-            "INSERT INTO services (name, comment, paused, use_proxy, request_type, port_protocol, http_username, http_password) VALUES (?, ?, ?, ?, 'web', ?, ?, ?)",
-            (normalized, comment_val, int(paused_val), int(proxy_val), port_protocol_to_json(ports_val), http_username_val, http_password_val),
+            "INSERT INTO services (name, comment, paused, use_proxy, request_type, port_protocol, http_username, http_password, source, source_updated_at) VALUES (?, ?, ?, ?, 'web', ?, ?, ?, 'IMPORT', ?)",
+            (normalized, comment_val, int(paused_val), int(proxy_val), port_protocol_to_json(ports_val), http_username_val, http_password_val, import_ts),
         )
         conn.commit()
         service_id = cursor.lastrowid
@@ -521,6 +525,7 @@ def import_service_names(service_names, progress_callback=None, cancelled_check=
             continue
 
         if service_exists(normalized):
+            mark_service_source_imported_if_needed(normalized)
             summary["duplicates"].append(normalized)
             summary["skipped"] += 1
             continue
@@ -596,10 +601,11 @@ def import_service_names(service_names, progress_callback=None, cancelled_check=
                     if proto:
                         p["protocol"] = proto
 
+        import_ts = get_current_utc_timestamp_str()
         conn = get_db_connection()
         cursor = conn.execute(
-            "INSERT INTO services (name, paused, request_type, port_protocol) VALUES (?, 0, 'web', ?)",
-            (normalized, port_protocol_to_json(detected_entries)),
+            "INSERT INTO services (name, paused, request_type, port_protocol, source, source_updated_at) VALUES (?, 0, 'web', ?, 'IMPORT', ?)",
+            (normalized, port_protocol_to_json(detected_entries), import_ts),
         )
         conn.commit()
         service_id = cursor.lastrowid
